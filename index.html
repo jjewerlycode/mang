@@ -41,8 +41,11 @@
             <button class="btn btn-primary" type="button" id="qa-import">Импорт</button>
             <button class="btn btn-secondary" type="button" id="qa-link">Ссылка</button>
             <button class="btn btn-secondary" type="button" id="qa-shelf-new">Полка</button>
+            <button class="btn btn-secondary" type="button" id="qa-random">Случайный</button>
           </div>
         </div>
+        <div id="now-reading" class="now-reading hidden"></div>
+        <div class="stats-row" id="home-stats"></div>
         <div class="section">
           <div class="section-head"><h3>Продолжить</h3><button class="link" type="button" data-goto="recent">Все</button></div>
           <div id="home-recent" class="rail"></div>
@@ -69,6 +72,10 @@
             <option value="title">А–Я</option>
             <option value="progress">Прогресс</option>
             <option value="series">Серия</option>
+            <option value="rating">Оценка</option>
+            <option value="author">Автор</option>
+            <option value="year">Год</option>
+            <option value="publisher">Издатель</option>
           </select>
         </div>
         <div id="tag-filters" class="chip-row"></div>
@@ -124,6 +131,9 @@
               <button type="button" data-cols="3" class="on">3</button>
             </div>
           </div>
+          <div class="setting-line"><span>Glassmorphism</span><label class="switch"><input type="checkbox" id="glass-mode" checked /><span class="track"></span></label></div>
+          <div class="setting-line"><span>Меньше анимаций</span><label class="switch"><input type="checkbox" id="reduce-motion" /><span class="track"></span></label></div>
+          <div class="setting-line"><span>Тактильный отклик</span><label class="switch"><input type="checkbox" id="haptics" checked /><span class="track"></span></label></div>
           <div class="setting-line"><span>Новый год</span><label class="switch"><input type="checkbox" id="new-year" /><span class="track"></span></label></div>
           <div class="setting-line"><span>Хеллоуин</span><label class="switch"><input type="checkbox" id="halloween" /><span class="track"></span></label></div>
           <div class="setting-line"><span>Лето</span><label class="switch"><input type="checkbox" id="summer" /><span class="track"></span></label></div>
@@ -141,6 +151,13 @@
             <div class="segmented" id="scroll-seg">
               <button type="button" data-scroll="page" class="on">Страницы</button>
               <button type="button" data-scroll="webtoon">Лента</button>
+            </div>
+          </div>
+          <div class="setting-line"><span>Вписать</span>
+            <div class="segmented" id="fit-seg">
+              <button type="button" data-fit="contain" class="on">Экран</button>
+              <button type="button" data-fit="width">Ширина</button>
+              <button type="button" data-fit="height">Высота</button>
             </div>
           </div>
           <div class="setting-line"><span>Тёплый фильтр</span><label class="switch"><input type="checkbox" id="warm-filter" /><span class="track"></span></label></div>
@@ -162,6 +179,66 @@
         </div>
 
         <div class="settings-card">
+          <h3>Интерфейс</h3>
+          <div class="setting-line"><span>Шрифт</span>
+            <div class="segmented" id="font-seg">
+              <button type="button" data-font="system" class="on">SF</button>
+              <button type="button" data-font="rounded">Round</button>
+              <button type="button" data-font="comic">Comic</button>
+            </div>
+          </div>
+          <div class="setting-line"><span>Плотность</span>
+            <div class="segmented" id="density-seg">
+              <button type="button" data-density="compact">S</button>
+              <button type="button" data-density="cozy" class="on">M</button>
+              <button type="button" data-density="airy">L</button>
+            </div>
+          </div>
+          <div class="setting-line"><span>Рамка обложки</span>
+            <div class="segmented" id="frame-seg">
+              <button type="button" data-frame="none" class="on">—</button>
+              <button type="button" data-frame="polaroid">Pol</button>
+              <button type="button" data-frame="panel">Panel</button>
+              <button type="button" data-frame="metal">Metal</button>
+            </div>
+          </div>
+          <div class="setting-line"><span>Фон полки</span>
+            <div class="segmented" id="shelfbg-seg">
+              <button type="button" data-shelfbg="default" class="on">—</button>
+              <button type="button" data-shelfbg="wood">Wood</button>
+              <button type="button" data-shelfbg="noise">Noise</button>
+            </div>
+          </div>
+          <div class="setting-line"><span>Крупный текст</span><label class="switch"><input type="checkbox" id="large-text" /><span class="track"></span></label></div>
+          <div class="setting-line"><span>Контраст</span><label class="switch"><input type="checkbox" id="high-contrast" /><span class="track"></span></label></div>
+          <div class="setting-line"><span>Одна рука</span><label class="switch"><input type="checkbox" id="one-hand" /><span class="track"></span></label></div>
+          <div class="setting-line"><span>Вечерний режим</span><label class="switch"><input type="checkbox" id="evening-mode" /><span class="track"></span></label></div>
+          <div class="setting-line"><span>Pure black ридер</span><label class="switch"><input type="checkbox" id="pure-black" /><span class="track"></span></label></div>
+          <div class="setting-line"><span>Спокойный режим</span><label class="switch"><input type="checkbox" id="calm-mode" /><span class="track"></span></label></div>
+          <div class="setting-line"><span>Инверсия свайпа</span><label class="switch"><input type="checkbox" id="invert-swipe" /><span class="track"></span></label></div>
+          <div class="setting-line"><span>Две стр. в ландшафте</span><label class="switch"><input type="checkbox" id="dual-page" checked /><span class="track"></span></label></div>
+          <div class="setting-line"><span>Только Wi‑Fi (ссылки)</span><label class="switch"><input type="checkbox" id="wifi-only" /><span class="track"></span></label></div>
+          <div class="field"><label>Цель страниц / месяц</label><input type="number" id="monthly-goal" value="500" min="50" step="50" /></div>
+          <div class="setting-line"><span>Профиль</span>
+            <div class="segmented" id="profile-seg">
+              <button type="button" data-profile="comic" class="on">Comic</button>
+              <button type="button" data-profile="manga">Manga</button>
+              <button type="button" data-profile="webtoon">Webtoon</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="settings-card">
+          <h3>Инструменты библиотеки</h3>
+          <button class="btn btn-secondary btn-block" type="button" id="btn-dupes">Найти дубликаты</button>
+          <button class="btn btn-secondary btn-block" type="button" id="btn-templates" style="margin-top:8px">Шаблоны полок</button>
+          <button class="btn btn-secondary btn-block" type="button" id="btn-vault" style="margin-top:8px">Скрытая полка (PIN)</button>
+          <button class="btn btn-secondary btn-block" type="button" id="btn-wrapped" style="margin-top:8px">Year Wrapped 2026</button>
+          <button class="btn btn-secondary btn-block" type="button" id="btn-share-progress" style="margin-top:8px">Карточка прогресса</button>
+          <button class="btn btn-secondary btn-block" type="button" id="btn-backup-now" style="margin-top:8px">Снимок бэкапа</button>
+        </div>
+
+        <div class="settings-card">
           <h3>Система</h3>
           <p id="storage-info" class="note" style="margin-top:0"></p>
           <button class="btn btn-secondary btn-block" type="button" id="btn-clear-sw">Сбросить кэш приложения</button>
@@ -180,8 +257,19 @@
           <canvas id="reader-canvas"></canvas>
           <div id="webtoon-scroll"></div>
           <div id="reader-loader" class="hidden"><div class="spinner"></div></div>
+          <div class="session-timer hid" id="session-timer">0:00</div>
         </div>
         <div class="reader-track"><i id="reader-progress-fill"></i></div>
+        <div class="reader-scrub" id="reader-scrub">
+          <input type="range" id="page-scrub" min="1" max="1" value="1" />
+        </div>
+        <div class="jump-row hid" id="jump-row">
+          <button type="button" data-jump="10">10%</button>
+          <button type="button" data-jump="25">25%</button>
+          <button type="button" data-jump="50">50%</button>
+          <button type="button" data-jump="75">75%</button>
+          <button type="button" id="btn-slideshow">▶</button>
+        </div>
         <div class="reader-dock" id="reader-controls">
           <button type="button" id="page-prev">‹</button>
           <div class="page-pill" id="page-indicator"><span id="page-current">1</span> / <span id="page-total">1</span></div>

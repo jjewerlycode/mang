@@ -1,4 +1,4 @@
-const CACHE = 'cf-v6';
+const CACHE = 'cf-v8';
 const ASSETS = ['./','./index.html','./styles.css','./db.js','./storage.js','./ai.js','./reader.js','./app.js','./sync.js','./parsers.js','./manifest.json'];
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS)).then(() => self.skipWaiting()).catch(() => {}));

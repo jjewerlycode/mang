@@ -27,6 +27,17 @@ const App = (() => {
     document.documentElement.setAttribute('data-radius', s.radius || 'md');
     document.documentElement.setAttribute('data-cover', s.coverStyle || 'shadow');
     document.documentElement.setAttribute('data-cols', String(s.gridCols || 3));
+    document.documentElement.setAttribute('data-glass', s.glass === false ? '0' : '1');
+    document.documentElement.setAttribute('data-reduce-motion', s.reduceMotion ? '1' : '0');
+    document.documentElement.setAttribute('data-density', s.density || 'cozy');
+    document.documentElement.setAttribute('data-font', s.uiFont || 'system');
+    document.documentElement.setAttribute('data-large-text', s.largeText ? '1' : '0');
+    document.documentElement.setAttribute('data-contrast', s.highContrast ? '1' : '0');
+    document.documentElement.setAttribute('data-frame', s.coverFrame || 'none');
+    document.documentElement.setAttribute('data-shelf-bg', s.shelfBg || 'default');
+    document.documentElement.setAttribute('data-one-hand', s.oneHand ? '1' : '0');
+    document.documentElement.setAttribute('data-pure-black', s.pureBlack ? '1' : '0');
+
     if (s.accent) document.documentElement.style.setProperty('--accent', s.accent);
     else document.documentElement.style.removeProperty('--accent');
 
@@ -38,14 +49,38 @@ const App = (() => {
     document.querySelectorAll('#dir-seg button').forEach((b) => b.classList.toggle('on', b.dataset.dir === (s.readingDirection || 'ltr')));
     document.querySelectorAll('#scroll-seg button').forEach((b) => b.classList.toggle('on', b.dataset.scroll === (s.scrollMode || 'page')));
 
-    ['new-year','halloween','summer','warm-filter','save-progress','keep-awake'].forEach((id) => {
+    ['new-year','halloween','summer','warm-filter','save-progress','keep-awake','glass-mode','reduce-motion','haptics'].forEach((id) => {
       const el = document.getElementById(id);
       if (!el) return;
-      const map = { 'new-year': 'newYear', halloween: 'halloween', summer: 'summer', 'warm-filter': 'warmFilter', 'save-progress': 'saveProgress', 'keep-awake': 'keepAwake' };
+      const map = {
+        'new-year': 'newYear', halloween: 'halloween', summer: 'summer', 'warm-filter': 'warmFilter',
+        'save-progress': 'saveProgress', 'keep-awake': 'keepAwake', 'glass-mode': 'glass',
+        'reduce-motion': 'reduceMotion', haptics: 'haptics'
+      };
       const key = map[id];
-      if (key === 'saveProgress' || key === 'keepAwake') el.checked = s[key] !== false;
+      if (key === 'saveProgress' || key === 'keepAwake' || key === 'glass' || key === 'haptics') el.checked = s[key] !== false;
       else el.checked = !!s[key];
     });
+    document.querySelectorAll('#fit-seg button').forEach((b) => b.classList.toggle('on', b.dataset.fit === (s.fitMode || 'contain')));
+    document.querySelectorAll('#font-seg button').forEach((b) => b.classList.toggle('on', b.dataset.font === (s.uiFont || 'system')));
+    document.querySelectorAll('#density-seg button').forEach((b) => b.classList.toggle('on', b.dataset.density === (s.density || 'cozy')));
+    document.querySelectorAll('#frame-seg button').forEach((b) => b.classList.toggle('on', b.dataset.frame === (s.coverFrame || 'none')));
+    document.querySelectorAll('#shelfbg-seg button').forEach((b) => b.classList.toggle('on', b.dataset.shelfbg === (s.shelfBg || 'default')));
+    document.querySelectorAll('#profile-seg button').forEach((b) => b.classList.toggle('on', b.dataset.profile === (s.profile || 'comic')));
+    ['large-text','high-contrast','one-hand','evening-mode','pure-black','calm-mode','invert-swipe','dual-page','wifi-only'].forEach((id) => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      const map = {
+        'large-text':'largeText','high-contrast':'highContrast','one-hand':'oneHand','evening-mode':'eveningMode',
+        'pure-black':'pureBlack','calm-mode':'calmMode','invert-swipe':'invertSwipe','dual-page':'dualPage','wifi-only':'wifiOnly'
+      };
+      const k = map[id];
+      if (k === 'dualPage') el.checked = s.dualPage !== false;
+      else el.checked = !!s[k];
+    });
+    const mg = document.getElementById('monthly-goal');
+    if (mg) mg.value = s.monthlyGoal || 500;
+
     const br = document.getElementById('reading-brightness');
     if (br) br.value = s.readingBrightness || 1;
     const su = document.getElementById('sync-url'); if (su) su.value = s.syncUrl || '';
@@ -111,7 +146,10 @@ const App = (() => {
       (prog ? '<div class="cover-progress"><i style="width:' + pct + '%"></i></div>' : '') +
       '<button type="button" class="fav-dot" data-fav="' + c.id + '">' + (c.favorite ? '★' : '☆') + '</button></div>' +
       '<div class="cover-info"><p class="cover-title">' + esc(c.title) + '</p>' +
-      '<p class="cover-meta">' + esc(c.series || '') + (c.series ? ' · ' : '') +
+      '<p class="cover-meta">' +
+      (c.status ? '<span class="status-dot ' + c.status + '"></span>' : '') +
+      esc(c.series || '') + (c.series ? ' · ' : '') +
+      (c.rating ? ('★' + c.rating + ' · ') : '') +
       (prog ? prog.page + '/' + prog.total : (c.pageCount ? c.pageCount + ' стр.' : '')) + '</p></div></div>';
   }
 
@@ -129,6 +167,36 @@ const App = (() => {
     const recent = Storage.getRecent().map((r) => comics.find((c) => c.id === r.id)).filter(Boolean).slice(0, 12);
     const favs = comics.filter((c) => c.favorite).slice(0, 12);
     const smart = Storage.smartLists();
+    const st = Storage.getStats();
+    const hs = document.getElementById('home-stats');
+    if (hs) {
+      const today = Storage.pagesToday();
+      const goal = Storage.getSettings().monthlyGoal || 500;
+      const month = Object.entries(st.byDay || {}).filter(([d]) => d.slice(0,7) === new Date().toISOString().slice(0,7)).reduce((s, [,v]) => s+v, 0);
+      hs.innerHTML =
+        '<div class="stat-pill"><b>' + today + '</b><span>сегодня</span></div>' +
+        '<div class="stat-pill"><b>' + (st.streak || 0) + '</b><span>стрик</span></div>' +
+        '<div class="stat-pill"><b>' + month + '/' + goal + '</b><span>месяц</span></div>';
+      if (!Storage.getSettings().calmMode && (st.badges || []).length) {
+        hs.insertAdjacentHTML('afterend', '<div class="badge-row" id="badge-row">' + st.badges.map(b => '<span class="badge">' + b + '</span>').join('') + '</div>');
+      } else {
+        document.getElementById('badge-row')?.remove();
+      }
+    }
+    // now reading
+    const nr = document.getElementById('now-reading');
+    if (nr) {
+      const reading = comics.find(c => c.status === 'reading') || recent[0];
+      if (reading) {
+        nr.classList.remove('hidden');
+        const pct = reading.progress?.total ? Math.round(reading.progress.page/reading.progress.total*100) : 0;
+        nr.innerHTML = (reading.coverDataUrl ? '<img src="'+reading.coverDataUrl+'" alt=""/>' : '<div class="ph">📖</div>') +
+          '<div><h4>Сейчас · ' + esc(reading.title) + '</h4><p>' +
+          (reading.progress ? ('Стр. ' + reading.progress.page + '/' + reading.progress.total + ' · ' + pct + '%') : 'Начать') +
+          '</p></div>';
+        nr.onclick = () => openDetail(reading.id);
+      } else nr.classList.add('hidden');
+    }
 
     const re = document.getElementById('home-recent');
     re.innerHTML = recent.length ? recent.map(coverHTML).join('') : '<p class="cover-meta">Открой комикс — появится здесь</p>';
@@ -178,6 +246,10 @@ const App = (() => {
     });
     if (sort === 'title') list.sort((a, b) => a.title.localeCompare(b.title, 'ru'));
     else if (sort === 'series') list.sort((a, b) => (a.series || '').localeCompare(b.series || '', 'ru'));
+    else if (sort === 'rating') list.sort((a, b) => (b.rating || 0) - (a.rating || 0));
+    else if (sort === 'author') list.sort((a, b) => (a.author || '').localeCompare(b.author || '', 'ru'));
+    else if (sort === 'year') list.sort((a, b) => (b.year || 0) - (a.year || 0));
+    else if (sort === 'publisher') list.sort((a, b) => (a.publisher || '').localeCompare(b.publisher || '', 'ru'));
     else if (sort === 'progress') {
       list.sort((a, b) => {
         const pa = a.progress ? a.progress.page / (a.progress.total || 1) : 0;
@@ -242,11 +314,22 @@ const App = (() => {
       (prog ? '<div class="progress-bar"><i style="width:' + pct + '%"></i></div><p class="detail-sub">Прогресс ' + prog.page + '/' + prog.total + ' (' + pct + '%)</p>' : '') +
       ((c.tags || []).length ? '<div class="chip-row" style="justify-content:center">' + c.tags.map((t) => '<span class="chip on">' + esc(t) + '</span>').join('') + '</div>' : '') +
       ((c.bookmarks || []).length ? '<p class="sub">Закладки: ' + c.bookmarks.map((b) => b.page).join(', ') + '</p>' : '') +
+      '<div class="status-row">' +
+        ['reading','queue','completed','dropped','reread'].map((stt) => {
+          const labels = { reading: 'Читаю', queue: 'В очереди', completed: 'Прочитано', dropped: 'Бросил', reread: 'Перечитаю' };
+          return '<button type="button" class="chip status-chip' + ((c.status||'')===stt?' on':'') + '" data-status="' + stt + '">' + labels[stt] + '</button>';
+        }).join('') +
+      '</div>' +
+      '<div class="star-rate" id="star-rate">' +
+        [1,2,3,4,5,6,7,8,9,10].map((n) => '<button type="button" data-rate="' + n + '" class="' + ((c.rating||0)>=n?'on':'') + '" style="font-size:16px">★</button>').join('') +
+      '</div>' +
       '<button class="btn btn-primary btn-block" type="button" id="m-read">Продолжить</button>' +
       '<button class="btn btn-secondary btn-block" type="button" id="m-edit" style="margin-top:8px">Редактировать</button>' +
       '<button class="btn btn-secondary btn-block" type="button" id="m-shelf" style="margin-top:8px">На полку</button>' +
       '<button class="btn btn-secondary btn-block" type="button" id="m-fav" style="margin-top:8px">' + (c.favorite ? 'Убрать из избранного' : 'В избранное') + '</button>' +
-      '<button class="btn btn-danger btn-block" type="button" id="m-del" style="margin-top:8px">Удалить</button>' +
+      '<button class="btn btn-secondary btn-block" type="button" id="m-accent" style="margin-top:8px">Акцент с обложки</button>' +
+      '<button class="btn btn-secondary btn-block" type="button" id="m-delfile" style="margin-top:8px">Удалить файл (карточка останется)</button>' +
+      '<button class="btn btn-danger btn-block" type="button" id="m-del" style="margin-top:8px">Удалить всё</button>' +
       '<button class="btn btn-ghost btn-block" type="button" id="m-close" style="margin-top:10px">Закрыть</button>'
     );
     document.getElementById('m-close').onclick = closeModal;
@@ -259,6 +342,40 @@ const App = (() => {
     };
     document.getElementById('m-edit').onclick = () => { closeModal(); editComic(id); };
     document.getElementById('m-shelf').onclick = () => { closeModal(); addToShelf(id); };
+    document.getElementById('m-delfile').onclick = async () => {
+      await Storage.deleteFileKeepCard(id); closeModal(); refreshAll(); Reader.toast('Файл удалён');
+    };
+    document.getElementById('m-accent').onclick = () => {
+      const comic = Storage.getComic(id);
+      if (!comic?.coverDataUrl) { Reader.toast('Нет обложки'); return; }
+      const img = new Image();
+      img.onload = () => {
+        const cv = document.createElement('canvas'); cv.width = 16; cv.height = 16;
+        const ctx = cv.getContext('2d'); ctx.drawImage(img, 0, 0, 16, 16);
+        const d = ctx.getImageData(0,0,16,16).data;
+        let r=0,g=0,b=0,n=0;
+        for (let i=0;i<d.length;i+=4){ r+=d[i]; g+=d[i+1]; b+=d[i+2]; n++; }
+        r=Math.round(r/n); g=Math.round(g/n); b=Math.round(b/n);
+        const hex = '#' + [r,g,b].map(x => x.toString(16).padStart(2,'0')).join('');
+        Storage.saveSettings({ accent: hex }); applyTheme(); Reader.toast('Акцент ' + hex);
+      };
+      img.src = comic.coverDataUrl;
+    };
+    document.querySelectorAll('.status-chip').forEach((btn) => {
+      btn.onclick = () => {
+        const comic = Storage.getComic(id);
+        Storage.upsertComic({ ...comic, status: btn.dataset.status });
+        closeModal(); openDetail(id);
+      };
+    });
+    document.querySelectorAll('#star-rate button').forEach((btn) => {
+      btn.onclick = () => {
+        const comic = Storage.getComic(id);
+        const n = parseInt(btn.dataset.rate, 10);
+        Storage.upsertComic({ ...comic, rating: comic.rating === n ? 0 : n });
+        closeModal(); openDetail(id);
+      };
+    });
   }
 
   function openComic(id) {
@@ -274,6 +391,10 @@ const App = (() => {
       '<h3>Редактировать</h3>' +
       '<div class="field"><label>Название</label><input type="text" id="ed-title" value="' + esc(c.title) + '"/></div>' +
       '<div class="field"><label>Серия</label><input type="text" id="ed-series" value="' + esc(c.series || '') + '" placeholder="например Marvel"/></div>' +
+      '<div class="field"><label>Автор</label><input type="text" id="ed-author" value="' + esc(c.author || '') + '"/></div>' +
+      '<div class="field"><label>Издательство</label><input type="text" id="ed-publisher" value="' + esc(c.publisher || '') + '"/></div>' +
+      '<div class="field"><label>Год</label><input type="number" id="ed-year" value="' + esc(c.year || '') + '"/></div>' +
+      '<div class="field"><label>Дочитать до</label><input type="date" id="ed-due" value="' + esc(c.dueDate || '') + '"/></div>' +
       '<div class="field"><label>Теги через запятую</label><input type="text" id="ed-tags" value="' + esc((c.tags || []).join(', ')) + '"/></div>' +
       '<div class="field"><label>Описание</label><textarea id="ed-desc">' + esc(c.description || '') + '</textarea></div>' +
       '<div class="modal-actions"><button class="btn btn-ghost" type="button" id="m-close">Отмена</button>' +
@@ -287,6 +408,10 @@ const App = (() => {
       Storage.upsertComic({
         ...c, title,
         series: document.getElementById('ed-series').value.trim(),
+        author: document.getElementById('ed-author').value.trim(),
+        publisher: document.getElementById('ed-publisher').value.trim(),
+        year: parseInt(document.getElementById('ed-year').value, 10) || '',
+        dueDate: document.getElementById('ed-due').value || '',
         tags,
         description: document.getElementById('ed-desc').value.trim(),
       });
@@ -400,9 +525,12 @@ const App = (() => {
     } catch (_) {}
     setImportProgress(true, 'Сохранение PDF…', 70);
     await CFDB.putFile(id, blob, { name: file.name });
+    const meta = Storage.parseFilename(file.name);
+    const checksum = Storage.simpleHash(file.name + ':' + file.size);
+    if (Storage.findByChecksum(checksum)) { Reader.toast('Уже есть: ' + meta.title); return; }
     Storage.upsertComic({
-      id, title: file.name.replace(/\.pdf$/i, ''), coverDataUrl, favorite: false,
-      source: 'pdf', storage: 'pdf', pageCount: total, tags: [], series: '',
+      id, title: meta.title, coverDataUrl, favorite: false,
+      source: 'pdf', storage: 'pdf', pageCount: total, tags: [], series: meta.series || '', checksum,
       progress: { page: 1, total, updatedAt: Date.now() }, createdAt: Date.now(),
     });
     Reader.toast('PDF: ' + total + ' стр.');
@@ -441,9 +569,10 @@ const App = (() => {
       if (i === 0) coverDataUrl = await thumb(blob);
       setImportProgress(true, 'CBZ ' + (i + 1) + '/' + names.length, ((i + 1) / names.length) * 100);
     }
+    const meta = Storage.parseFilename(file.name);
     Storage.upsertComic({
-      id, title: file.name.replace(/\.(cbz|zip)$/i, ''), coverDataUrl, favorite: false,
-      source: 'cbz', storage: 'images', pageCount: names.length, tags: [], series: '',
+      id, title: meta.title, coverDataUrl, favorite: false,
+      source: 'cbz', storage: 'images', pageCount: names.length, tags: [], series: meta.series || '',
       progress: { page: 1, total: names.length, updatedAt: Date.now() }, createdAt: Date.now(),
     });
     Reader.toast('CBZ: ' + names.length + ' стр.');
@@ -502,9 +631,10 @@ const App = (() => {
       if (i === 0) coverDataUrl = await thumb(images[i].blob);
       setImportProgress(true, 'CBR ' + (i + 1) + '/' + images.length, ((i + 1) / images.length) * 100);
     }
+    const meta = Storage.parseFilename(file.name);
     Storage.upsertComic({
-      id, title: file.name.replace(/\.(cbr|rar)$/i, ''), coverDataUrl, favorite: false,
-      source: 'cbr', storage: 'images', pageCount: images.length, tags: [], series: '',
+      id, title: meta.title, coverDataUrl, favorite: false,
+      source: 'cbr', storage: 'images', pageCount: images.length, tags: [], series: meta.series || '',
       progress: { page: 1, total: images.length, updatedAt: Date.now() }, createdAt: Date.now(),
     });
     Reader.toast('CBR: ' + images.length + ' стр.');
@@ -521,7 +651,7 @@ const App = (() => {
         c.height = Math.max(1, img.height * scale);
         c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
         URL.revokeObjectURL(url);
-        resolve(c.toDataURL('image/jpeg', 0.72));
+        resolve(c.toDataURL('image/jpeg', 0.55));
       };
       img.onerror = () => { URL.revokeObjectURL(url); resolve(''); };
       img.src = url;
@@ -643,6 +773,12 @@ const App = (() => {
     document.getElementById('empty-import').onclick = pick;
     document.getElementById('qa-shelf-new').onclick = newShelf;
     document.getElementById('qa-link').onclick = importLink;
+    document.getElementById('qa-random').onclick = () => {
+      const list = Storage.getComics();
+      if (!list.length) { Reader.toast('Полка пуста'); return; }
+      const c = list[Math.floor(Math.random() * list.length)];
+      openDetail(c.id);
+    };
     document.getElementById('file-import').onchange = (e) => { handleFiles(e.target.files); e.target.value = ''; };
 
     document.getElementById('shelf-search').oninput = () => renderShelf();
@@ -665,7 +801,7 @@ const App = (() => {
     });
     document.getElementById('accent-color').oninput = (e) => { Storage.saveSettings({ accent: e.target.value }); applyTheme(); };
 
-    ['new-year','halloween','summer','warm-filter','save-progress','keep-awake'].forEach((id) => {
+    ['new-year','halloween','summer','warm-filter','save-progress','keep-awake','glass-mode','reduce-motion','haptics'].forEach((id) => {
       const el = document.getElementById(id);
       if (!el) return;
       el.onchange = () => {
@@ -675,8 +811,14 @@ const App = (() => {
           applyTheme();
         } else if (id === 'halloween') Storage.saveSettings({ halloween: el.checked });
         else if (id === 'summer') Storage.saveSettings({ summer: el.checked });
+        else if (id === 'glass-mode') { Storage.saveSettings({ glass: el.checked }); applyTheme(); }
+        else if (id === 'reduce-motion') { Storage.saveSettings({ reduceMotion: el.checked }); applyTheme(); }
+        else if (id === 'haptics') Storage.saveSettings({ haptics: el.checked });
         else saveReadingSettings();
       };
+    });
+    document.querySelectorAll('#fit-seg button').forEach((btn) => {
+      btn.onclick = () => { Storage.saveSettings({ fitMode: btn.dataset.fit }); applyTheme(); Reader.toast('Вписать: ' + btn.dataset.fit); };
     });
     document.getElementById('reading-brightness').oninput = () => saveReadingSettings();
     document.getElementById('sync-url').onblur = () => saveReadingSettings();
@@ -725,6 +867,478 @@ const App = (() => {
       const n = prompt('Страница 1–' + st.total, String(st.pageIndex + 1));
       if (n) Reader.goToPage(parseInt(n, 10));
     };
+    const scrub = document.getElementById('page-scrub');
+    if (scrub) {
+      scrub.addEventListener('input', () => {
+        const n = parseInt(scrub.value, 10);
+        if (n) Reader.goToPage(n);
+    
+    // library tools
+    document.getElementById('btn-dupes')?.addEventListener('click', () => {
+      const groups = Storage.findDuplicates();
+      if (!groups.length) { Reader.toast('Дубликатов нет'); return; }
+      openModal('<h3>Похожие названия</h3>' + groups.map(g =>
+        '<div class="settings-card" style="margin-top:8px"><p class="sub">' + g.map(c => esc(c.title)).join(' · ') +
+        '</p><button class="btn btn-secondary btn-sm" type="button" data-merge="' + g.map(c=>c.id).join(',') + '">Объединить omnibus</button></div>'
+      ).join('') + '<button class="btn btn-ghost btn-block" type="button" id="m-close" style="margin-top:12px">Закрыть</button>');
+      document.getElementById('m-close').onclick = closeModal;
+      document.querySelectorAll('[data-merge]').forEach(btn => {
+        btn.onclick = () => {
+          const ids = btn.dataset.merge.split(',');
+          Storage.mergeOmnibus(ids, 'Omnibus');
+          closeModal(); refreshAll(); Reader.toast('Omnibus создан');
+        };
+      });
+    });
+
+    document.getElementById('btn-templates')?.addEventListener('click', () => {
+      openModal('<h3>Шаблоны полок</h3>' + Storage.SHELF_TEMPLATES.map((tpl,i) =>
+        '<button class="btn btn-secondary btn-block" type="button" data-tpl="' + i + '" style="margin-top:8px;text-align:left"><strong>' +
+        esc(tpl.title) + '</strong><br/><span class="sub">' + esc(tpl.description) + '</span></button>'
+      ).join('') + '<button class="btn btn-ghost btn-block" type="button" id="m-close" style="margin-top:12px">Закрыть</button>');
+      document.getElementById('m-close').onclick = closeModal;
+      document.querySelectorAll('[data-tpl]').forEach(btn => {
+        btn.onclick = () => {
+          Storage.applyShelfTemplate(Storage.SHELF_TEMPLATES[parseInt(btn.dataset.tpl,10)]);
+          closeModal(); refreshAll(); Reader.toast('Полка создана');
+        };
+      });
+    });
+
+    document.getElementById('btn-vault')?.addEventListener('click', () => {
+      if (!Storage.hasVaultPin()) {
+        const p1 = prompt('Придумай PIN для скрытой полки');
+        if (!p1) return;
+        const p2 = prompt('Повтори PIN');
+        if (p1 !== p2) { Reader.toast('Не совпало'); return; }
+        Storage.setVaultPin(p1);
+        Storage.createShelf({ title: 'Скрытое', description: 'PIN-полка', hidden: true });
+        Reader.toast('Скрытая полка готова');
+        refreshAll();
+        return;
+      }
+      const pin = prompt('PIN');
+      if (!Storage.checkVaultPin(pin || '')) { Reader.toast('Неверный PIN'); return; }
+      const hidden = Storage.getShelves().filter(s => s.hidden);
+      openModal('<h3>Скрытые полки</h3>' + (hidden.length ? hidden.map(s =>
+        '<div class="shelf-item" data-shelf="' + s.id + '"><h4>' + esc(s.title) + '</h4><p>' + s.comicIds.length + ' шт.</p></div>'
+      ).join('') : '<p class="sub">Пусто</p>') +
+        '<button class="btn btn-ghost btn-block" type="button" id="m-close" style="margin-top:12px">Закрыть</button>');
+      document.getElementById('m-close').onclick = closeModal;
+      document.querySelectorAll('[data-shelf]').forEach(el => { el.onclick = () => { closeModal(); openShelf(el.dataset.shelf); }; });
+    });
+
+    document.getElementById('btn-wrapped')?.addEventListener('click', () => {
+      const st = Storage.getStats();
+      const comics = Storage.getComics();
+      const cv = document.createElement('canvas');
+      cv.width = 720; cv.height = 1280;
+      const ctx = cv.getContext('2d');
+      const g = ctx.createLinearGradient(0,0,0,1280);
+      g.addColorStop(0, '#0f0f12'); g.addColorStop(1, '#7f1d1d');
+      ctx.fillStyle = g; ctx.fillRect(0,0,720,1280);
+      ctx.fillStyle = '#fff'; ctx.font = 'bold 42px system-ui';
+      ctx.fillText('ComicFlip 2026', 40, 120);
+      ctx.font = '28px system-ui';
+      ctx.fillText('Страниц: ' + (st.totalPages || 0), 40, 220);
+      ctx.fillText('Стрик: ' + (st.streak || 0) + ' дн.', 40, 270);
+      ctx.fillText('В полке: ' + comics.length, 40, 320);
+      ctx.fillText('Оценок 8+: ' + comics.filter(c => (c.rating||0) >= 8).length, 40, 370);
+      ctx.font = '20px system-ui'; ctx.fillStyle = '#fca5a5';
+      ctx.fillText('Твоя полка. Твои истории.', 40, 1180);
+      cv.toBlob(blob => {
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = 'comicflip-wrapped-2026.png';
+        a.click();
+      });
+      Reader.toast('Картинка скачана');
+    });
+
+    document.getElementById('btn-share-progress')?.addEventListener('click', () => {
+      const c = Storage.getComics().find(x => x.status === 'reading') || Storage.getComics()[0];
+      if (!c) { Reader.toast('Нет комиксов'); return; }
+      const text = 'Читаю «' + c.title + '» — стр. ' + (c.progress?.page || 1) + '/' + (c.progress?.total || c.pageCount || '?') + ' в ComicFlip';
+      if (navigator.share) navigator.share({ text }).catch(() => {});
+      else { prompt('Скопируй:', text); }
+    });
+
+    document.getElementById('btn-backup-now')?.addEventListener('click', () => {
+      Storage.pushBackupSnapshot();
+      Reader.toast('Снимок сохранён (до 5 версий)');
+    });
+
+    // appearance segs
+    document.querySelectorAll('#font-seg button').forEach(btn => {
+      btn.onclick = () => { Storage.saveSettings({ uiFont: btn.dataset.font }); applyTheme(); };
+    });
+    document.querySelectorAll('#density-seg button').forEach(btn => {
+      btn.onclick = () => { Storage.saveSettings({ density: btn.dataset.density }); applyTheme(); };
+    });
+    document.querySelectorAll('#frame-seg button').forEach(btn => {
+      btn.onclick = () => { Storage.saveSettings({ coverFrame: btn.dataset.frame }); applyTheme(); };
+    });
+    document.querySelectorAll('#shelfbg-seg button').forEach(btn => {
+      btn.onclick = () => { Storage.saveSettings({ shelfBg: btn.dataset.shelfbg }); applyTheme(); };
+    });
+    document.querySelectorAll('#profile-seg button').forEach(btn => {
+      btn.onclick = () => {
+        const profile = btn.dataset.profile;
+        const patch = { profile };
+        if (profile === 'manga') { patch.readingDirection = 'rtl'; patch.scrollMode = 'page'; }
+        if (profile === 'webtoon') { patch.readingDirection = 'ltr'; patch.scrollMode = 'webtoon'; }
+        if (profile === 'comic') { patch.readingDirection = 'ltr'; patch.scrollMode = 'page'; }
+        Storage.saveSettings(patch);
+        applyTheme();
+        Reader.toast('Профиль: ' + profile);
+      };
+    });
+    ['large-text','high-contrast','one-hand','evening-mode','pure-black','calm-mode','invert-swipe','dual-page','wifi-only'].forEach(id => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.onchange = () => {
+        const map = {
+          'large-text':'largeText','high-contrast':'highContrast','one-hand':'oneHand','evening-mode':'eveningMode',
+          'pure-black':'pureBlack','calm-mode':'calmMode','invert-swipe':'invertSwipe','dual-page':'dualPage','wifi-only':'wifiOnly'
+        };
+        Storage.saveSettings({ [map[id]]: el.checked });
+        if (id === 'evening-mode' && el.checked) Storage.saveSettings({ warmFilter: true });
+        applyTheme();
+        if (id === 'evening-mode' || id === 'pure-black') Reader.applyFilters?.();
+      };
+    });
+    document.getElementById('monthly-goal')?.addEventListener('change', (e) => {
+      Storage.saveSettings({ monthlyGoal: parseInt(e.target.value, 10) || 500 });
+      refreshAll();
+    });
+
+    // shake → random
+    let lastShake = 0;
+    window.addEventListener('devicemotion', (e) => {
+      const a = e.accelerationIncludingGravity;
+      if (!a) return;
+      const force = Math.abs(a.x||0) + Math.abs(a.y||0) + Math.abs(a.z||0);
+      if (force > 40 && Date.now() - lastShake > 1500) {
+        lastShake = Date.now();
+        const list = Storage.getComics();
+        if (list.length) openDetail(list[Math.floor(Math.random()*list.length)].id);
+      }
+    }, { passive: true });
+
+    Storage.maybeAutoBackup();
+
+  });
+  
+    // library tools
+    document.getElementById('btn-dupes')?.addEventListener('click', () => {
+      const groups = Storage.findDuplicates();
+      if (!groups.length) { Reader.toast('Дубликатов нет'); return; }
+      openModal('<h3>Похожие названия</h3>' + groups.map(g =>
+        '<div class="settings-card" style="margin-top:8px"><p class="sub">' + g.map(c => esc(c.title)).join(' · ') +
+        '</p><button class="btn btn-secondary btn-sm" type="button" data-merge="' + g.map(c=>c.id).join(',') + '">Объединить omnibus</button></div>'
+      ).join('') + '<button class="btn btn-ghost btn-block" type="button" id="m-close" style="margin-top:12px">Закрыть</button>');
+      document.getElementById('m-close').onclick = closeModal;
+      document.querySelectorAll('[data-merge]').forEach(btn => {
+        btn.onclick = () => {
+          const ids = btn.dataset.merge.split(',');
+          Storage.mergeOmnibus(ids, 'Omnibus');
+          closeModal(); refreshAll(); Reader.toast('Omnibus создан');
+        };
+      });
+    });
+
+    document.getElementById('btn-templates')?.addEventListener('click', () => {
+      openModal('<h3>Шаблоны полок</h3>' + Storage.SHELF_TEMPLATES.map((tpl,i) =>
+        '<button class="btn btn-secondary btn-block" type="button" data-tpl="' + i + '" style="margin-top:8px;text-align:left"><strong>' +
+        esc(tpl.title) + '</strong><br/><span class="sub">' + esc(tpl.description) + '</span></button>'
+      ).join('') + '<button class="btn btn-ghost btn-block" type="button" id="m-close" style="margin-top:12px">Закрыть</button>');
+      document.getElementById('m-close').onclick = closeModal;
+      document.querySelectorAll('[data-tpl]').forEach(btn => {
+        btn.onclick = () => {
+          Storage.applyShelfTemplate(Storage.SHELF_TEMPLATES[parseInt(btn.dataset.tpl,10)]);
+          closeModal(); refreshAll(); Reader.toast('Полка создана');
+        };
+      });
+    });
+
+    document.getElementById('btn-vault')?.addEventListener('click', () => {
+      if (!Storage.hasVaultPin()) {
+        const p1 = prompt('Придумай PIN для скрытой полки');
+        if (!p1) return;
+        const p2 = prompt('Повтори PIN');
+        if (p1 !== p2) { Reader.toast('Не совпало'); return; }
+        Storage.setVaultPin(p1);
+        Storage.createShelf({ title: 'Скрытое', description: 'PIN-полка', hidden: true });
+        Reader.toast('Скрытая полка готова');
+        refreshAll();
+        return;
+      }
+      const pin = prompt('PIN');
+      if (!Storage.checkVaultPin(pin || '')) { Reader.toast('Неверный PIN'); return; }
+      const hidden = Storage.getShelves().filter(s => s.hidden);
+      openModal('<h3>Скрытые полки</h3>' + (hidden.length ? hidden.map(s =>
+        '<div class="shelf-item" data-shelf="' + s.id + '"><h4>' + esc(s.title) + '</h4><p>' + s.comicIds.length + ' шт.</p></div>'
+      ).join('') : '<p class="sub">Пусто</p>') +
+        '<button class="btn btn-ghost btn-block" type="button" id="m-close" style="margin-top:12px">Закрыть</button>');
+      document.getElementById('m-close').onclick = closeModal;
+      document.querySelectorAll('[data-shelf]').forEach(el => { el.onclick = () => { closeModal(); openShelf(el.dataset.shelf); }; });
+    });
+
+    document.getElementById('btn-wrapped')?.addEventListener('click', () => {
+      const st = Storage.getStats();
+      const comics = Storage.getComics();
+      const cv = document.createElement('canvas');
+      cv.width = 720; cv.height = 1280;
+      const ctx = cv.getContext('2d');
+      const g = ctx.createLinearGradient(0,0,0,1280);
+      g.addColorStop(0, '#0f0f12'); g.addColorStop(1, '#7f1d1d');
+      ctx.fillStyle = g; ctx.fillRect(0,0,720,1280);
+      ctx.fillStyle = '#fff'; ctx.font = 'bold 42px system-ui';
+      ctx.fillText('ComicFlip 2026', 40, 120);
+      ctx.font = '28px system-ui';
+      ctx.fillText('Страниц: ' + (st.totalPages || 0), 40, 220);
+      ctx.fillText('Стрик: ' + (st.streak || 0) + ' дн.', 40, 270);
+      ctx.fillText('В полке: ' + comics.length, 40, 320);
+      ctx.fillText('Оценок 8+: ' + comics.filter(c => (c.rating||0) >= 8).length, 40, 370);
+      ctx.font = '20px system-ui'; ctx.fillStyle = '#fca5a5';
+      ctx.fillText('Твоя полка. Твои истории.', 40, 1180);
+      cv.toBlob(blob => {
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = 'comicflip-wrapped-2026.png';
+        a.click();
+      });
+      Reader.toast('Картинка скачана');
+    });
+
+    document.getElementById('btn-share-progress')?.addEventListener('click', () => {
+      const c = Storage.getComics().find(x => x.status === 'reading') || Storage.getComics()[0];
+      if (!c) { Reader.toast('Нет комиксов'); return; }
+      const text = 'Читаю «' + c.title + '» — стр. ' + (c.progress?.page || 1) + '/' + (c.progress?.total || c.pageCount || '?') + ' в ComicFlip';
+      if (navigator.share) navigator.share({ text }).catch(() => {});
+      else { prompt('Скопируй:', text); }
+    });
+
+    document.getElementById('btn-backup-now')?.addEventListener('click', () => {
+      Storage.pushBackupSnapshot();
+      Reader.toast('Снимок сохранён (до 5 версий)');
+    });
+
+    // appearance segs
+    document.querySelectorAll('#font-seg button').forEach(btn => {
+      btn.onclick = () => { Storage.saveSettings({ uiFont: btn.dataset.font }); applyTheme(); };
+    });
+    document.querySelectorAll('#density-seg button').forEach(btn => {
+      btn.onclick = () => { Storage.saveSettings({ density: btn.dataset.density }); applyTheme(); };
+    });
+    document.querySelectorAll('#frame-seg button').forEach(btn => {
+      btn.onclick = () => { Storage.saveSettings({ coverFrame: btn.dataset.frame }); applyTheme(); };
+    });
+    document.querySelectorAll('#shelfbg-seg button').forEach(btn => {
+      btn.onclick = () => { Storage.saveSettings({ shelfBg: btn.dataset.shelfbg }); applyTheme(); };
+    });
+    document.querySelectorAll('#profile-seg button').forEach(btn => {
+      btn.onclick = () => {
+        const profile = btn.dataset.profile;
+        const patch = { profile };
+        if (profile === 'manga') { patch.readingDirection = 'rtl'; patch.scrollMode = 'page'; }
+        if (profile === 'webtoon') { patch.readingDirection = 'ltr'; patch.scrollMode = 'webtoon'; }
+        if (profile === 'comic') { patch.readingDirection = 'ltr'; patch.scrollMode = 'page'; }
+        Storage.saveSettings(patch);
+        applyTheme();
+        Reader.toast('Профиль: ' + profile);
+      };
+    });
+    ['large-text','high-contrast','one-hand','evening-mode','pure-black','calm-mode','invert-swipe','dual-page','wifi-only'].forEach(id => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.onchange = () => {
+        const map = {
+          'large-text':'largeText','high-contrast':'highContrast','one-hand':'oneHand','evening-mode':'eveningMode',
+          'pure-black':'pureBlack','calm-mode':'calmMode','invert-swipe':'invertSwipe','dual-page':'dualPage','wifi-only':'wifiOnly'
+        };
+        Storage.saveSettings({ [map[id]]: el.checked });
+        if (id === 'evening-mode' && el.checked) Storage.saveSettings({ warmFilter: true });
+        applyTheme();
+        if (id === 'evening-mode' || id === 'pure-black') Reader.applyFilters?.();
+      };
+    });
+    document.getElementById('monthly-goal')?.addEventListener('change', (e) => {
+      Storage.saveSettings({ monthlyGoal: parseInt(e.target.value, 10) || 500 });
+      refreshAll();
+    });
+
+    // shake → random
+    let lastShake = 0;
+    window.addEventListener('devicemotion', (e) => {
+      const a = e.accelerationIncludingGravity;
+      if (!a) return;
+      const force = Math.abs(a.x||0) + Math.abs(a.y||0) + Math.abs(a.z||0);
+      if (force > 40 && Date.now() - lastShake > 1500) {
+        lastShake = Date.now();
+        const list = Storage.getComics();
+        if (list.length) openDetail(list[Math.floor(Math.random()*list.length)].id);
+      }
+    }, { passive: true });
+
+    Storage.maybeAutoBackup();
+
+  }
+
+    // library tools
+    document.getElementById('btn-dupes')?.addEventListener('click', () => {
+      const groups = Storage.findDuplicates();
+      if (!groups.length) { Reader.toast('Дубликатов нет'); return; }
+      openModal('<h3>Похожие названия</h3>' + groups.map(g =>
+        '<div class="settings-card" style="margin-top:8px"><p class="sub">' + g.map(c => esc(c.title)).join(' · ') +
+        '</p><button class="btn btn-secondary btn-sm" type="button" data-merge="' + g.map(c=>c.id).join(',') + '">Объединить omnibus</button></div>'
+      ).join('') + '<button class="btn btn-ghost btn-block" type="button" id="m-close" style="margin-top:12px">Закрыть</button>');
+      document.getElementById('m-close').onclick = closeModal;
+      document.querySelectorAll('[data-merge]').forEach(btn => {
+        btn.onclick = () => {
+          const ids = btn.dataset.merge.split(',');
+          Storage.mergeOmnibus(ids, 'Omnibus');
+          closeModal(); refreshAll(); Reader.toast('Omnibus создан');
+        };
+      });
+    });
+
+    document.getElementById('btn-templates')?.addEventListener('click', () => {
+      openModal('<h3>Шаблоны полок</h3>' + Storage.SHELF_TEMPLATES.map((tpl,i) =>
+        '<button class="btn btn-secondary btn-block" type="button" data-tpl="' + i + '" style="margin-top:8px;text-align:left"><strong>' +
+        esc(tpl.title) + '</strong><br/><span class="sub">' + esc(tpl.description) + '</span></button>'
+      ).join('') + '<button class="btn btn-ghost btn-block" type="button" id="m-close" style="margin-top:12px">Закрыть</button>');
+      document.getElementById('m-close').onclick = closeModal;
+      document.querySelectorAll('[data-tpl]').forEach(btn => {
+        btn.onclick = () => {
+          Storage.applyShelfTemplate(Storage.SHELF_TEMPLATES[parseInt(btn.dataset.tpl,10)]);
+          closeModal(); refreshAll(); Reader.toast('Полка создана');
+        };
+      });
+    });
+
+    document.getElementById('btn-vault')?.addEventListener('click', () => {
+      if (!Storage.hasVaultPin()) {
+        const p1 = prompt('Придумай PIN для скрытой полки');
+        if (!p1) return;
+        const p2 = prompt('Повтори PIN');
+        if (p1 !== p2) { Reader.toast('Не совпало'); return; }
+        Storage.setVaultPin(p1);
+        Storage.createShelf({ title: 'Скрытое', description: 'PIN-полка', hidden: true });
+        Reader.toast('Скрытая полка готова');
+        refreshAll();
+        return;
+      }
+      const pin = prompt('PIN');
+      if (!Storage.checkVaultPin(pin || '')) { Reader.toast('Неверный PIN'); return; }
+      const hidden = Storage.getShelves().filter(s => s.hidden);
+      openModal('<h3>Скрытые полки</h3>' + (hidden.length ? hidden.map(s =>
+        '<div class="shelf-item" data-shelf="' + s.id + '"><h4>' + esc(s.title) + '</h4><p>' + s.comicIds.length + ' шт.</p></div>'
+      ).join('') : '<p class="sub">Пусто</p>') +
+        '<button class="btn btn-ghost btn-block" type="button" id="m-close" style="margin-top:12px">Закрыть</button>');
+      document.getElementById('m-close').onclick = closeModal;
+      document.querySelectorAll('[data-shelf]').forEach(el => { el.onclick = () => { closeModal(); openShelf(el.dataset.shelf); }; });
+    });
+
+    document.getElementById('btn-wrapped')?.addEventListener('click', () => {
+      const st = Storage.getStats();
+      const comics = Storage.getComics();
+      const cv = document.createElement('canvas');
+      cv.width = 720; cv.height = 1280;
+      const ctx = cv.getContext('2d');
+      const g = ctx.createLinearGradient(0,0,0,1280);
+      g.addColorStop(0, '#0f0f12'); g.addColorStop(1, '#7f1d1d');
+      ctx.fillStyle = g; ctx.fillRect(0,0,720,1280);
+      ctx.fillStyle = '#fff'; ctx.font = 'bold 42px system-ui';
+      ctx.fillText('ComicFlip 2026', 40, 120);
+      ctx.font = '28px system-ui';
+      ctx.fillText('Страниц: ' + (st.totalPages || 0), 40, 220);
+      ctx.fillText('Стрик: ' + (st.streak || 0) + ' дн.', 40, 270);
+      ctx.fillText('В полке: ' + comics.length, 40, 320);
+      ctx.fillText('Оценок 8+: ' + comics.filter(c => (c.rating||0) >= 8).length, 40, 370);
+      ctx.font = '20px system-ui'; ctx.fillStyle = '#fca5a5';
+      ctx.fillText('Твоя полка. Твои истории.', 40, 1180);
+      cv.toBlob(blob => {
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = 'comicflip-wrapped-2026.png';
+        a.click();
+      });
+      Reader.toast('Картинка скачана');
+    });
+
+    document.getElementById('btn-share-progress')?.addEventListener('click', () => {
+      const c = Storage.getComics().find(x => x.status === 'reading') || Storage.getComics()[0];
+      if (!c) { Reader.toast('Нет комиксов'); return; }
+      const text = 'Читаю «' + c.title + '» — стр. ' + (c.progress?.page || 1) + '/' + (c.progress?.total || c.pageCount || '?') + ' в ComicFlip';
+      if (navigator.share) navigator.share({ text }).catch(() => {});
+      else { prompt('Скопируй:', text); }
+    });
+
+    document.getElementById('btn-backup-now')?.addEventListener('click', () => {
+      Storage.pushBackupSnapshot();
+      Reader.toast('Снимок сохранён (до 5 версий)');
+    });
+
+    // appearance segs
+    document.querySelectorAll('#font-seg button').forEach(btn => {
+      btn.onclick = () => { Storage.saveSettings({ uiFont: btn.dataset.font }); applyTheme(); };
+    });
+    document.querySelectorAll('#density-seg button').forEach(btn => {
+      btn.onclick = () => { Storage.saveSettings({ density: btn.dataset.density }); applyTheme(); };
+    });
+    document.querySelectorAll('#frame-seg button').forEach(btn => {
+      btn.onclick = () => { Storage.saveSettings({ coverFrame: btn.dataset.frame }); applyTheme(); };
+    });
+    document.querySelectorAll('#shelfbg-seg button').forEach(btn => {
+      btn.onclick = () => { Storage.saveSettings({ shelfBg: btn.dataset.shelfbg }); applyTheme(); };
+    });
+    document.querySelectorAll('#profile-seg button').forEach(btn => {
+      btn.onclick = () => {
+        const profile = btn.dataset.profile;
+        const patch = { profile };
+        if (profile === 'manga') { patch.readingDirection = 'rtl'; patch.scrollMode = 'page'; }
+        if (profile === 'webtoon') { patch.readingDirection = 'ltr'; patch.scrollMode = 'webtoon'; }
+        if (profile === 'comic') { patch.readingDirection = 'ltr'; patch.scrollMode = 'page'; }
+        Storage.saveSettings(patch);
+        applyTheme();
+        Reader.toast('Профиль: ' + profile);
+      };
+    });
+    ['large-text','high-contrast','one-hand','evening-mode','pure-black','calm-mode','invert-swipe','dual-page','wifi-only'].forEach(id => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.onchange = () => {
+        const map = {
+          'large-text':'largeText','high-contrast':'highContrast','one-hand':'oneHand','evening-mode':'eveningMode',
+          'pure-black':'pureBlack','calm-mode':'calmMode','invert-swipe':'invertSwipe','dual-page':'dualPage','wifi-only':'wifiOnly'
+        };
+        Storage.saveSettings({ [map[id]]: el.checked });
+        if (id === 'evening-mode' && el.checked) Storage.saveSettings({ warmFilter: true });
+        applyTheme();
+        if (id === 'evening-mode' || id === 'pure-black') Reader.applyFilters?.();
+      };
+    });
+    document.getElementById('monthly-goal')?.addEventListener('change', (e) => {
+      Storage.saveSettings({ monthlyGoal: parseInt(e.target.value, 10) || 500 });
+      refreshAll();
+    });
+
+    // shake → random
+    let lastShake = 0;
+    window.addEventListener('devicemotion', (e) => {
+      const a = e.accelerationIncludingGravity;
+      if (!a) return;
+      const force = Math.abs(a.x||0) + Math.abs(a.y||0) + Math.abs(a.z||0);
+      if (force > 40 && Date.now() - lastShake > 1500) {
+        lastShake = Date.now();
+        const list = Storage.getComics();
+        if (list.length) openDetail(list[Math.floor(Math.random()*list.length)].id);
+      }
+    }, { passive: true });
+
+    Storage.maybeAutoBackup();
+
   }
 
   return { init, refreshAll, showView };

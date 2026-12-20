@@ -3,7 +3,7 @@ const Reader = (() => {
   let state = {
     comic: null, pageIndex: 0, total: 0, pdfDoc: null, kind: 'none',
     objectUrls: [], wakeLock: null, uiHidden: false, scale: 1,
-    mode: 'page', // page | panel
+    mode: 'page', slideshow: null, sessionStart: 0, timerIv: null,
   };
 
   const canvas = () => document.getElementById('reader-canvas');
@@ -40,6 +40,11 @@ const Reader = (() => {
       }
       updateUI();
       requestWakeLock();
+      startSessionTimer();
+      if (settings().eveningMode) {
+        Storage.saveSettings({ warmFilter: true });
+        applyFilters();
+      }
     } catch (e) {
       console.error(e);
       toast('Не открылось: ' + (e.message || e));
@@ -63,6 +68,8 @@ const Reader = (() => {
     state.kind = 'none';
     state.total = 0;
     state.scale = 1;
+    stopSlideshow();
+    stopSessionTimer();
     webtoon().innerHTML = '';
     webtoon().classList.remove('active');
     document.getElementById('view-reader')?.classList.remove('active');
@@ -105,7 +112,11 @@ const Reader = (() => {
       const base = page.getViewport({ scale: 1 });
       const maxW = stage().clientWidth || 360;
       const maxH = stage().clientHeight || 500;
-      const scale = Math.min(maxW / base.width, maxH / base.height, 2.4);
+      const fit = settings().fitMode || 'contain';
+      let scale;
+      if (fit === 'width') scale = Math.min(maxW / base.width, 2.6);
+      else if (fit === 'height') scale = Math.min(maxH / base.height, 2.6);
+      else scale = Math.min(maxW / base.width, maxH / base.height, 2.4);
       const vp = page.getViewport({ scale });
       c.width = vp.width; c.height = vp.height;
       await page.render({ canvasContext: ctx, viewport: vp }).promise;
@@ -162,7 +173,11 @@ const Reader = (() => {
       img.onload = () => {
         const maxW = stage()?.clientWidth || 360;
         const maxH = stage()?.clientHeight || 500;
-        const scale = Math.min(maxW / img.width, maxH / img.height, 2.4);
+        const fit = settings().fitMode || 'contain';
+        let scale;
+        if (fit === 'width') scale = Math.min(maxW / img.width, 2.6);
+        else if (fit === 'height') scale = Math.min(maxH / img.height, 2.6);
+        else scale = Math.min(maxW / img.width, maxH / img.height, 2.4);
         c.width = Math.max(1, Math.floor(img.width * scale));
         c.height = Math.max(1, Math.floor(img.height * scale));
         ctx.drawImage(img, 0, 0, c.width, c.height);
@@ -175,6 +190,11 @@ const Reader = (() => {
 
   function isRtl() { return settings().readingDirection === 'rtl'; }
 
+  function haptic() {
+    if (settings().haptics === false) return;
+    try { if (navigator.vibrate) navigator.vibrate(8); } catch (_) {}
+  }
+
   function updateUI() {
     const cur = document.getElementById('page-current');
     const tot = document.getElementById('page-total');
@@ -182,6 +202,11 @@ const Reader = (() => {
     if (tot) tot.textContent = String(state.total);
     const fill = document.getElementById('reader-progress-fill');
     if (fill) fill.style.width = (state.total ? ((state.pageIndex + 1) / state.total) * 100 : 0) + '%';
+    const scrub = document.getElementById('page-scrub');
+    if (scrub) {
+      scrub.max = String(Math.max(1, state.total));
+      scrub.value = String(state.pageIndex + 1);
+    }
   }
 
   async function nextPage() {
@@ -194,7 +219,7 @@ const Reader = (() => {
       if (state.pageIndex >= state.total - 1) return;
       state.pageIndex++;
     }
-    await flip();
+    await flip('next');
   }
   async function prevPage() {
     if (settings().scrollMode === 'webtoon' && state.kind === 'images') return;
@@ -206,19 +231,28 @@ const Reader = (() => {
       if (state.pageIndex <= 0) return;
       state.pageIndex--;
     }
-    await flip();
+    await flip('prev');
   }
   async function goToPage(n) {
     const idx = Math.max(0, Math.min(state.total - 1, n - 1));
+    const dir = idx < state.pageIndex ? 'prev' : 'next';
     state.pageIndex = idx;
-    await flip();
+    await flip(dir);
   }
-  async function flip() {
+  async function flip(dir) {
     showLoader(true);
+    const c = canvas();
+    if (c && !settings().reduceMotion) {
+      c.classList.remove('slide-next', 'slide-prev');
+      void c.offsetWidth;
+      c.classList.add(dir === 'prev' ? 'slide-prev' : 'slide-next');
+    }
     await render();
     showLoader(false);
     updateUI();
     persist();
+    haptic();
+    try { Storage.trackRead(1); } catch (_) {}
   }
   function persist() {
     if (state.comic && settings().saveProgress !== false) {
@@ -230,6 +264,9 @@ const Reader = (() => {
     state.uiHidden = !on;
     document.getElementById('reader-toolbar')?.classList.toggle('hid', !on);
     document.getElementById('reader-controls')?.classList.toggle('hid', !on);
+    document.getElementById('reader-scrub')?.classList.toggle('hid', !on);
+    document.getElementById('jump-row')?.classList.toggle('hid', !on);
+    document.getElementById('session-timer')?.classList.toggle('hid', !on);
   }
   function toggleChrome() { showChrome(state.uiHidden); }
 
@@ -293,9 +330,21 @@ const Reader = (() => {
         touchX = null;
         return;
       }
-      // swipe
+      // swipe vertical
+      if (Math.abs(dy) > 70 && Math.abs(dy) > Math.abs(dx)) {
+        if (dy > 0) close();
+        else {
+          showChrome(true);
+          const bm = state.comic?.bookmarks || [];
+          toast(bm.length ? ('Закладки: ' + bm.map(b=>b.page).join(', ')) : 'Нет закладок — 🔖 добавить');
+        }
+        touchX = null;
+        return;
+      }
+      // swipe horizontal
       if (Math.abs(dx) > 55 && Math.abs(dx) > Math.abs(dy)) {
-        if (dx < 0) nextPage(); else prevPage();
+        const inv = settings().invertSwipe;
+        if ((dx < 0) !== inv) nextPage(); else prevPage();
         touchX = null;
         return;
       }
@@ -329,8 +378,46 @@ const Reader = (() => {
 
   bindGestures();
 
+  function startSessionTimer() {
+    state.sessionStart = Date.now();
+    const el = document.getElementById('session-timer');
+    if (state.timerIv) clearInterval(state.timerIv);
+    state.timerIv = setInterval(() => {
+      if (!el) return;
+      const s = Math.floor((Date.now() - state.sessionStart) / 1000);
+      const m = Math.floor(s / 60);
+      el.textContent = m + ':' + String(s % 60).padStart(2, '0');
+    }, 1000);
+  }
+  function stopSessionTimer() {
+    if (state.timerIv) clearInterval(state.timerIv);
+    state.timerIv = null;
+  }
+  function jumpPercent(pct) {
+    const n = Math.max(1, Math.round(state.total * (pct / 100)));
+    goToPage(n);
+  }
+  function toggleSlideshow() {
+    if (state.slideshow) { stopSlideshow(); toast('Слайд-шоу стоп'); return; }
+    const ms = settings().slideshowMs || 4000;
+    toast('Слайд-шоу');
+    state.slideshow = setInterval(() => { nextPage(); }, ms);
+  }
+  function stopSlideshow() {
+    if (state.slideshow) clearInterval(state.slideshow);
+    state.slideshow = null;
+  }
+
+  // wire jumps once
+  document.addEventListener('DOMContentLoaded', () => {
+    document.querySelectorAll('[data-jump]').forEach(btn => {
+      btn.addEventListener('click', () => jumpPercent(parseInt(btn.dataset.jump, 10)));
+    });
+    document.getElementById('btn-slideshow')?.addEventListener('click', toggleSlideshow);
+  });
+
   return {
     open, close, nextPage, prevPage, goToPage, toast, applyFilters,
-    addBookmark, getState: () => state, showChrome,
+    addBookmark, getState: () => state, showChrome, jumpPercent, toggleSlideshow,
   };
 })();
