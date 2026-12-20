@@ -1,37 +1,34 @@
-/**
- * ComicFlip — LocalStorage metadata
- * Бинарники (PDF / страницы) — в IndexedDB (db.js)
- */
-
+/** ComicFlip storage — localStorage meta + helpers */
 const Storage = (() => {
   const KEYS = {
     comics: 'cf_comics',
     shelves: 'cf_shelves',
     recent: 'cf_recent',
     settings: 'cf_settings',
-    tips: 'cf_tips_seen',
+    onboarding: 'cf_onboarded',
   };
 
   const defaultSettings = {
     theme: 'dark',
     themePreset: 'crimson',
     accent: '#ef4444',
-    bg: '#09090b',
     newYear: false,
+    halloween: false,
+    summer: false,
     coverStyle: 'shadow',
     radius: 'md',
-    aiProvider: 'openai',
-    aiKey: '',
-    aiBase: 'https://api.openai.com/v1',
-    aiModel: 'gpt-4o-mini',
-    aiPrefetch: true,
-    defaultMode: 'page',
+    gridCols: 3,
+    sortMode: 'recent',
+    readingDirection: 'ltr',
+    scrollMode: 'page',
+    warmFilter: false,
     saveProgress: true,
     keepAwake: true,
     showPageNumber: true,
     readingBrightness: 1,
-    ocrLang: 'eng+rus',
-    smartPanels: true,
+    aiKey: '',
+    aiBase: 'https://api.openai.com/v1',
+    aiModel: 'gpt-4o-mini',
     syncUrl: '',
     syncToken: '',
   };
@@ -44,7 +41,6 @@ const Storage = (() => {
       return fallback;
     }
   }
-
   function save(key, value) {
     localStorage.setItem(key, JSON.stringify(value));
   }
@@ -52,231 +48,178 @@ const Storage = (() => {
   function getComics() {
     return load(KEYS.comics, []);
   }
-
-  function saveComics(list) {
-    const clean = list.map(c => {
-      const { pdfData, pages, ...rest } = c;
-      return rest;
-    });
-    save(KEYS.comics, clean);
+  function getComic(id) {
+    return getComics().find((c) => c.id === id) || null;
   }
-
   function upsertComic(comic) {
     const list = getComics();
-    const { pdfData, pages, ...meta } = comic;
-    const idx = list.findIndex(c => c.id === meta.id);
-    if (idx >= 0) list[idx] = { ...list[idx], ...meta };
-    else list.unshift(meta);
-    saveComics(list);
-    return meta;
+    const i = list.findIndex((c) => c.id === comic.id);
+    if (i >= 0) list[i] = { ...list[i], ...comic };
+    else list.unshift(comic);
+    save(KEYS.comics, list);
+    return comic;
   }
-
-  function getComic(id) {
-    return getComics().find(c => c.id === id) || null;
-  }
-
   async function deleteComic(id) {
-    saveComics(getComics().filter(c => c.id !== id));
-    const shelves = getShelves().map(s => ({
+    save(KEYS.comics, getComics().filter((c) => c.id !== id));
+    save(KEYS.recent, getRecent().filter((r) => r.id !== id));
+    const shelves = getShelves().map((s) => ({
       ...s,
-      comicIds: s.comicIds.filter(cid => cid !== id),
+      comicIds: (s.comicIds || []).filter((x) => x !== id),
     }));
-    saveShelves(shelves);
-    saveRecent(getRecent().filter(r => r.id !== id));
-    if (window.CFDB) await CFDB.deleteComicFiles(id);
+    save(KEYS.shelves, shelves);
+    if (window.CFDB) {
+      try { await CFDB.deleteComicData(id); } catch (_) {}
+    }
   }
-
   function toggleFavorite(id) {
-    const comic = getComic(id);
-    if (!comic) return false;
-    comic.favorite = !comic.favorite;
-    upsertComic(comic);
-    return comic.favorite;
+    const c = getComic(id);
+    if (!c) return;
+    upsertComic({ ...c, favorite: !c.favorite });
   }
-
   function setProgress(id, page, total) {
-    const comic = getComic(id);
-    if (!comic) return;
-    comic.progress = { page, total, updatedAt: Date.now() };
-    upsertComic(comic);
-    touchRecent(id);
+    const c = getComic(id);
+    if (!c) return;
+    upsertComic({
+      ...c,
+      pageCount: total || c.pageCount,
+      progress: { page, total, updatedAt: Date.now() },
+    });
   }
-
-  function getRecent() {
-    return load(KEYS.recent, []);
+  function setTags(id, tags) {
+    const c = getComic(id);
+    if (!c) return;
+    upsertComic({ ...c, tags: tags.filter(Boolean) });
   }
-
-  function saveRecent(list) {
-    save(KEYS.recent, list.slice(0, 80));
+  function setSeries(id, series) {
+    const c = getComic(id);
+    if (!c) return;
+    upsertComic({ ...c, series: series || '' });
   }
-
-  function touchRecent(id) {
-    let list = getRecent().filter(r => r.id !== id);
-    list.unshift({ id, at: Date.now() });
-    saveRecent(list);
+  function setBookmarks(id, bookmarks) {
+    const c = getComic(id);
+    if (!c) return;
+    upsertComic({ ...c, bookmarks: bookmarks || [] });
+  }
+  function addBookmark(id, page, note) {
+    const c = getComic(id);
+    if (!c) return;
+    const bm = Array.isArray(c.bookmarks) ? c.bookmarks.slice() : [];
+    if (!bm.some((b) => b.page === page)) {
+      bm.push({ page, note: note || '', at: Date.now() });
+      bm.sort((a, b) => a.page - b.page);
+    }
+    upsertComic({ ...c, bookmarks: bm });
   }
 
   function getShelves() {
     return load(KEYS.shelves, []);
   }
-
-  function saveShelves(list) {
-    save(KEYS.shelves, list);
-  }
-
-  function createShelf({ title, description = '', comicIds = [] }) {
+  function createShelf({ title, description }) {
     const shelf = {
-      id: 'shelf_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+      id: 'sh_' + Date.now().toString(36),
       title,
-      description,
-      comicIds,
+      description: description || '',
+      comicIds: [],
       createdAt: Date.now(),
     };
     const list = getShelves();
     list.unshift(shelf);
-    saveShelves(list);
+    save(KEYS.shelves, list);
     return shelf;
   }
-
-  function updateShelf(id, patch) {
-    const list = getShelves();
-    const idx = list.findIndex(s => s.id === id);
-    if (idx < 0) return null;
-    list[idx] = { ...list[idx], ...patch };
-    saveShelves(list);
-    return list[idx];
-  }
-
   function deleteShelf(id) {
-    saveShelves(getShelves().filter(s => s.id !== id));
+    save(KEYS.shelves, getShelves().filter((s) => s.id !== id));
   }
-
   function addComicToShelf(shelfId, comicId) {
-    const shelf = getShelves().find(s => s.id === shelfId);
-    if (!shelf) return;
-    if (!shelf.comicIds.includes(comicId)) {
-      shelf.comicIds.push(comicId);
-      updateShelf(shelfId, { comicIds: shelf.comicIds });
-    }
+    const list = getShelves();
+    const s = list.find((x) => x.id === shelfId);
+    if (!s) return;
+    if (!s.comicIds.includes(comicId)) s.comicIds.push(comicId);
+    save(KEYS.shelves, list);
   }
 
-  function removeComicFromShelf(shelfId, comicId) {
-    const shelf = getShelves().find(s => s.id === shelfId);
-    if (!shelf) return;
-    updateShelf(shelfId, {
-      comicIds: shelf.comicIds.filter(id => id !== comicId),
-    });
+  function getRecent() {
+    return load(KEYS.recent, []);
+  }
+  function touchRecent(id) {
+    let list = getRecent().filter((r) => r.id !== id);
+    list.unshift({ id, at: Date.now() });
+    save(KEYS.recent, list.slice(0, 40));
   }
 
   function getSettings() {
     return { ...defaultSettings, ...load(KEYS.settings, {}) };
   }
+  function saveSettings(partial) {
+    save(KEYS.settings, { ...getSettings(), ...partial });
+  }
 
-  function saveSettings(patch) {
-    const next = { ...getSettings(), ...patch };
-    save(KEYS.settings, next);
-    return next;
+  function isOnboarded() {
+    return localStorage.getItem(KEYS.onboarding) === '1';
+  }
+  function setOnboarded() {
+    localStorage.setItem(KEYS.onboarding, '1');
+  }
+
+  function smartLists() {
+    const comics = getComics();
+    return {
+      unfinished: comics.filter((c) => c.progress && c.progress.page < c.progress.total),
+      notStarted: comics.filter((c) => !c.progress || c.progress.page <= 1),
+      recentAdd: comics.slice().sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)).slice(0, 20),
+      favorites: comics.filter((c) => c.favorite),
+    };
+  }
+
+  function allTags() {
+    const set = new Set();
+    getComics().forEach((c) => (c.tags || []).forEach((t) => set.add(t)));
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'ru'));
   }
 
   function exportAll() {
     return {
       version: 2,
       exportedAt: new Date().toISOString(),
-      comics: getComics(),
+      comics: getComics().map((c) => {
+        const { coverDataUrl, ...rest } = c;
+        return {
+          ...rest,
+          hasCover: !!coverDataUrl,
+          coverDataUrl: coverDataUrl && coverDataUrl.length < 200000 ? coverDataUrl : undefined,
+        };
+      }),
       shelves: getShelves(),
       recent: getRecent(),
       settings: getSettings(),
-      note: 'PDF и страницы лежат в IndexedDB и в этот JSON не входят.',
     };
   }
-
   function importAll(data) {
-    if (!data || (data.version !== 1 && data.version !== 2)) {
-      throw new Error('Неверный формат');
-    }
-    if (data.comics) saveComics(data.comics);
-    if (data.shelves) saveShelves(data.shelves);
-    if (data.recent) saveRecent(data.recent);
-    if (data.settings) saveSettings(data.settings);
+    if (!data || !Array.isArray(data.comics)) throw new Error('bad package');
+    save(KEYS.comics, data.comics);
+    if (data.shelves) save(KEYS.shelves, data.shelves);
+    if (data.recent) save(KEYS.recent, data.recent);
+    if (data.settings) save(KEYS.settings, { ...defaultSettings, ...data.settings });
   }
 
   async function clearAll() {
-    Object.values(KEYS).forEach(k => localStorage.removeItem(k));
-    try {
-      const db = await CFDB.open();
-      db.transaction('files', 'readwrite').objectStore('files').clear();
-      db.transaction('pages', 'readwrite').objectStore('pages').clear();
-    } catch (_) {}
+    Object.values(KEYS).forEach((k) => localStorage.removeItem(k));
+    if (window.CFDB) {
+      try { await CFDB.clearAll(); } catch (_) {}
+    }
   }
 
   function seedIfEmpty() {
-    if (getComics().length > 0) return;
-    const demo = [
-      {
-        id: 'demo_1',
-        title: 'Демо: Первый выпуск',
-        description: 'Импортируй PDF, CBZ или картинки — файлы сохранятся в IndexedDB на устройстве.',
-        coverEmoji: '🦸',
-        favorite: true,
-        source: 'demo',
-        storage: 'none',
-        pageCount: 12,
-        progress: { page: 1, total: 12, updatedAt: Date.now() },
-        createdAt: Date.now(),
-      },
-      {
-        id: 'demo_2',
-        title: 'Город теней #1',
-        description: 'Демо для полок и избранного.',
-        coverEmoji: '🌃',
-        favorite: false,
-        source: 'demo',
-        storage: 'none',
-        pageCount: 24,
-        progress: { page: 3, total: 24, updatedAt: Date.now() - 86400000 },
-        createdAt: Date.now() - 100000,
-      },
-    ];
-    saveComics(demo);
-    createShelf({
-      title: 'Любимое',
-      description: 'Комиксы, к которым возвращаюсь',
-      comicIds: ['demo_1'],
-    });
-    touchRecent('demo_1');
-  }
-
-  function tipsSeen() {
-    return load(KEYS.tips, false);
-  }
-
-  function setTipsSeen() {
-    save(KEYS.tips, true);
+    if (getComics().length) return;
+    // no demo comics — clean shelf
   }
 
   return {
-    getComics,
-    saveComics,
-    upsertComic,
-    getComic,
-    deleteComic,
-    toggleFavorite,
-    setProgress,
-    getRecent,
-    touchRecent,
-    getShelves,
-    createShelf,
-    updateShelf,
-    deleteShelf,
-    addComicToShelf,
-    removeComicFromShelf,
-    getSettings,
-    saveSettings,
-    exportAll,
-    importAll,
-    clearAll,
-    seedIfEmpty,
-    tipsSeen,
-    setTipsSeen,
+    getComics, getComic, upsertComic, deleteComic, toggleFavorite,
+    setProgress, setTags, setSeries, setBookmarks, addBookmark,
+    getShelves, createShelf, deleteShelf, addComicToShelf,
+    getRecent, touchRecent, getSettings, saveSettings,
+    isOnboarded, setOnboarded, smartLists, allTags,
+    exportAll, importAll, clearAll, seedIfEmpty,
   };
 })();

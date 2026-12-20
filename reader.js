@@ -1,43 +1,43 @@
-/**
- * ComicFlip Reader — reliable mobile reading
- */
+/** ComicFlip Reader — gestures, RTL, webtoon, zoom */
 const Reader = (() => {
   let state = {
-    comic: null,
-    pageIndex: 0,
-    total: 0,
-    mode: 'page',
-    pdfDoc: null,
-    kind: 'none',
-    objectUrls: [],
-    wakeLock: null,
-    uiHidden: false,
+    comic: null, pageIndex: 0, total: 0, pdfDoc: null, kind: 'none',
+    objectUrls: [], wakeLock: null, uiHidden: false, scale: 1,
+    mode: 'page', // page | panel
   };
 
   const canvas = () => document.getElementById('reader-canvas');
   const stage = () => document.getElementById('reader-stage');
-  const layer = () => document.getElementById('bubble-layer');
+  const webtoon = () => document.getElementById('webtoon-scroll');
+
+  function settings() { return Storage.getSettings(); }
 
   async function open(comic) {
     await closeInternal(false);
     state.comic = comic;
+    state.scale = 1;
     state.mode = 'page';
     state.uiHidden = false;
     showChrome(true);
-
     document.getElementById('reader-title').textContent = comic.title || 'Комикс';
     document.getElementById('view-reader').classList.add('active');
     document.getElementById('bottom-nav')?.classList.add('hidden');
     document.getElementById('topbar')?.classList.add('hidden');
     document.getElementById('fab-import')?.classList.add('hidden');
-    applyBrightness();
+    applyFilters();
 
     showLoader(true);
     try {
       await prepare(comic);
       const start = comic.progress?.page ? Math.max(0, comic.progress.page - 1) : 0;
       state.pageIndex = Math.min(start, Math.max(0, state.total - 1));
-      await render();
+      if (settings().scrollMode === 'webtoon' && state.kind === 'images') {
+        await renderWebtoon();
+      } else {
+        webtoon().classList.remove('active');
+        canvas().style.display = 'block';
+        await render();
+      }
       updateUI();
       requestWakeLock();
     } catch (e) {
@@ -51,19 +51,20 @@ const Reader = (() => {
   async function close() { await closeInternal(true); }
 
   async function closeInternal(save) {
-    if (save && state.comic && Storage.getSettings().saveProgress !== false && state.total) {
+    if (save && state.comic && settings().saveProgress !== false && state.total) {
       Storage.setProgress(state.comic.id, state.pageIndex + 1, state.total);
     }
     releaseWakeLock();
     if (state.pdfDoc) { try { state.pdfDoc.destroy(); } catch (_) {} }
     state.pdfDoc = null;
-    state.objectUrls.forEach(u => { try { URL.revokeObjectURL(u); } catch (_) {} });
+    state.objectUrls.forEach((u) => { try { URL.revokeObjectURL(u); } catch (_) {} });
     state.objectUrls = [];
     state.comic = null;
     state.kind = 'none';
     state.total = 0;
-    if (layer()) layer().innerHTML = '';
-    hideSheet();
+    state.scale = 1;
+    webtoon().innerHTML = '';
+    webtoon().classList.remove('active');
     document.getElementById('view-reader')?.classList.remove('active');
     document.getElementById('bottom-nav')?.classList.remove('hidden');
     document.getElementById('topbar')?.classList.remove('hidden');
@@ -73,12 +74,10 @@ const Reader = (() => {
 
   async function prepare(comic) {
     state.total = comic.pageCount || 1;
-    state.kind = comic.storage || 'none';
     state.pdfDoc = null;
-
     if (comic.storage === 'pdf') {
       const rec = await CFDB.getFile(comic.id);
-      if (!rec?.blob) throw new Error('PDF не найден на устройстве');
+      if (!rec?.blob) throw new Error('PDF не найден');
       const data = await rec.blob.arrayBuffer();
       state.pdfDoc = await pdfjsLib.getDocument({ data }).promise;
       state.total = state.pdfDoc.numPages;
@@ -88,86 +87,73 @@ const Reader = (() => {
       state.total = comic.pageCount || 1;
     } else {
       state.kind = 'none';
-      state.total = comic.pageCount || comic.progress?.total || 1;
+      state.total = comic.pageCount || 1;
     }
   }
 
   async function render() {
     const c = canvas();
     const ctx = c.getContext('2d');
-    if (layer()) layer().innerHTML = '';
-    hideSheet();
+    c.style.transform = 'scale(' + state.scale + ')';
 
     if (state.kind === 'none') {
       placeholder(c, ctx);
-      bindTaps();
       return;
     }
-
     if (state.kind === 'pdf' && state.pdfDoc) {
       const page = await state.pdfDoc.getPage(state.pageIndex + 1);
       const base = page.getViewport({ scale: 1 });
       const maxW = stage().clientWidth || 360;
       const maxH = stage().clientHeight || 500;
-      const scale = Math.min(maxW / base.width, maxH / base.height, 2.2);
+      const scale = Math.min(maxW / base.width, maxH / base.height, 2.4);
       const vp = page.getViewport({ scale });
-      c.width = vp.width;
-      c.height = vp.height;
+      c.width = vp.width; c.height = vp.height;
       await page.render({ canvasContext: ctx, viewport: vp }).promise;
     } else if (state.kind === 'images') {
       const rec = await CFDB.getPage(state.comic.id, state.pageIndex);
-      if (!rec?.blob) {
-        placeholder(c, ctx, 'Страница не найдена');
-        bindTaps();
-        return;
-      }
+      if (!rec?.blob) { placeholder(c, ctx, 'Страница не найдена'); return; }
       const url = URL.createObjectURL(rec.blob);
       state.objectUrls.push(url);
       await drawImage(c, ctx, url);
     }
-
-    if (state.mode === 'panel') drawGridPanels(c);
-    bindTaps();
   }
 
-  function drawGridPanels(c) {
-    const L = layer();
-    if (!L) return;
-    const w = c.width, h = c.height;
-    const boxes = [
-      { x: 0.03, y: 0.03, ww: 0.45, hh: 0.45 },
-      { x: 0.52, y: 0.03, ww: 0.45, hh: 0.45 },
-      { x: 0.03, y: 0.52, ww: 0.45, hh: 0.45 },
-      { x: 0.52, y: 0.52, ww: 0.45, hh: 0.45 },
-    ];
-    boxes.forEach((b) => {
-      const el = document.createElement('div');
-      el.className = 'hit';
-      el.style.left = b.x * w + 'px';
-      el.style.top = b.y * h + 'px';
-      el.style.width = b.ww * w + 'px';
-      el.style.height = b.hh * h + 'px';
-      el.addEventListener('click', (e) => {
-        e.stopPropagation();
-        L.querySelectorAll('.hit').forEach(n => n.classList.remove('on'));
-        el.classList.add('on');
-      });
-      L.appendChild(el);
-    });
+  async function renderWebtoon() {
+    const box = webtoon();
+    box.innerHTML = '';
+    box.classList.add('active');
+    canvas().style.display = 'none';
+    showLoader(true);
+    for (let i = 0; i < state.total; i++) {
+      const rec = await CFDB.getPage(state.comic.id, i);
+      if (!rec?.blob) continue;
+      const url = URL.createObjectURL(rec.blob);
+      state.objectUrls.push(url);
+      const img = document.createElement('img');
+      img.src = url;
+      img.alt = 'p' + (i + 1);
+      img.dataset.page = String(i);
+      box.appendChild(img);
+    }
+    showLoader(false);
+    box.onscroll = () => {
+      const imgs = box.querySelectorAll('img');
+      let cur = 0;
+      const top = box.scrollTop + 40;
+      imgs.forEach((img, idx) => { if (img.offsetTop <= top) cur = idx; });
+      state.pageIndex = cur;
+      updateUI();
+      persist();
+    };
   }
 
   function placeholder(c, ctx, msg) {
     const w = stage()?.clientWidth || 360;
     const h = stage()?.clientHeight || 500;
     c.width = w; c.height = h;
-    ctx.fillStyle = '#111';
-    ctx.fillRect(0, 0, w, h);
-    ctx.fillStyle = '#888';
-    ctx.font = '15px system-ui';
-    ctx.textAlign = 'center';
-    ctx.fillText(msg || 'Нет файла — импортируй PDF / CBZ', w / 2, h / 2 - 8);
-    ctx.font = '13px system-ui';
-    ctx.fillText((state.pageIndex + 1) + ' / ' + state.total, w / 2, h / 2 + 16);
+    ctx.fillStyle = '#111'; ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = '#888'; ctx.font = '14px system-ui'; ctx.textAlign = 'center';
+    ctx.fillText(msg || 'Нет файла', w / 2, h / 2);
   }
 
   function drawImage(c, ctx, url) {
@@ -176,29 +162,18 @@ const Reader = (() => {
       img.onload = () => {
         const maxW = stage()?.clientWidth || 360;
         const maxH = stage()?.clientHeight || 500;
-        const scale = Math.min(maxW / img.width, maxH / img.height, 2.2);
+        const scale = Math.min(maxW / img.width, maxH / img.height, 2.4);
         c.width = Math.max(1, Math.floor(img.width * scale));
         c.height = Math.max(1, Math.floor(img.height * scale));
         ctx.drawImage(img, 0, 0, c.width, c.height);
         resolve();
       };
-      img.onerror = () => { placeholder(c, ctx, 'Ошибка картинки'); resolve(); };
+      img.onerror = () => { placeholder(c, ctx, 'Ошибка'); resolve(); };
       img.src = url;
     });
   }
 
-  function bindTaps() {
-    const st = stage();
-    if (!st) return;
-    st.onclick = (e) => {
-      if (e.target.closest('.hit') || e.target.closest('.ai-sheet')) return;
-      const rect = st.getBoundingClientRect();
-      const x = e.clientX - rect.left;
-      if (x < rect.width * 0.28) prevPage();
-      else if (x > rect.width * 0.72) nextPage();
-      else toggleChrome();
-    };
-  }
+  function isRtl() { return settings().readingDirection === 'rtl'; }
 
   function updateUI() {
     const cur = document.getElementById('page-current');
@@ -210,46 +185,45 @@ const Reader = (() => {
   }
 
   async function nextPage() {
-    if (state.pageIndex >= state.total - 1) return;
-    state.pageIndex++;
-    showLoader(true);
-    await render();
-    showLoader(false);
-    updateUI();
-    persist();
+    if (settings().scrollMode === 'webtoon' && state.kind === 'images') return;
+    const rtl = isRtl();
+    if (rtl) {
+      if (state.pageIndex <= 0) return;
+      state.pageIndex--;
+    } else {
+      if (state.pageIndex >= state.total - 1) return;
+      state.pageIndex++;
+    }
+    await flip();
   }
-
   async function prevPage() {
-    if (state.pageIndex <= 0) return;
-    state.pageIndex--;
-    showLoader(true);
-    await render();
-    showLoader(false);
-    updateUI();
-    persist();
+    if (settings().scrollMode === 'webtoon' && state.kind === 'images') return;
+    const rtl = isRtl();
+    if (rtl) {
+      if (state.pageIndex >= state.total - 1) return;
+      state.pageIndex++;
+    } else {
+      if (state.pageIndex <= 0) return;
+      state.pageIndex--;
+    }
+    await flip();
   }
-
   async function goToPage(n) {
     const idx = Math.max(0, Math.min(state.total - 1, n - 1));
-    if (idx === state.pageIndex) return;
     state.pageIndex = idx;
+    await flip();
+  }
+  async function flip() {
     showLoader(true);
     await render();
     showLoader(false);
     updateUI();
     persist();
   }
-
   function persist() {
-    if (state.comic && Storage.getSettings().saveProgress !== false) {
+    if (state.comic && settings().saveProgress !== false) {
       Storage.setProgress(state.comic.id, state.pageIndex + 1, state.total);
     }
-  }
-
-  function cycleMode() {
-    state.mode = state.mode === 'page' ? 'panel' : 'page';
-    toast(state.mode === 'panel' ? 'Режим: панели' : 'Режим: страница');
-    render();
   }
 
   function showChrome(on) {
@@ -259,18 +233,18 @@ const Reader = (() => {
   }
   function toggleChrome() { showChrome(state.uiHidden); }
 
-  function applyBrightness() {
-    const b = Storage.getSettings().readingBrightness || 1;
-    if (stage()) stage().style.filter = b === 1 ? '' : 'brightness(' + b + ')';
+  function applyFilters() {
+    const b = settings().readingBrightness || 1;
+    const warm = settings().warmFilter;
+    let f = '';
+    if (b !== 1) f += 'brightness(' + b + ') ';
+    if (warm) f += 'sepia(0.25) saturate(1.05)';
+    if (stage()) stage().style.filter = f.trim();
   }
 
   async function requestWakeLock() {
-    if (Storage.getSettings().keepAwake === false) return;
-    try {
-      if ('wakeLock' in navigator) {
-        state.wakeLock = await navigator.wakeLock.request('screen');
-      }
-    } catch (_) {}
+    if (settings().keepAwake === false) return;
+    try { if ('wakeLock' in navigator) state.wakeLock = await navigator.wakeLock.request('screen'); } catch (_) {}
   }
   function releaseWakeLock() {
     try { state.wakeLock?.release(); } catch (_) {}
@@ -280,59 +254,83 @@ const Reader = (() => {
     if (document.visibilityState === 'visible' && state.comic) requestWakeLock();
   });
 
-  function showSheet(title, text, comicFont) {
-    let el = document.getElementById('ai-sheet');
-    if (!el) {
-      el = document.createElement('div');
-      el.id = 'ai-sheet';
-      el.className = 'ai-sheet';
-      stage()?.appendChild(el);
-    }
-    el.classList.remove('hidden');
-    el.innerHTML = '<h4>' + esc(title) + '</h4><p class="' + (comicFont ? 'comic-font' : '') + '">' + esc(text) + '</p>' +
-      '<button class="btn btn-secondary btn-block" style="margin-top:12px" type="button" id="ai-sheet-close">Закрыть</button>';
-    document.getElementById('ai-sheet-close').onclick = hideSheet;
-  }
-  function hideSheet() { document.getElementById('ai-sheet')?.classList.add('hidden'); }
-
-  function esc(s) {
-    return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
-  }
-
   function toast(msg) {
     let t = document.getElementById('cf-toast');
-    if (!t) {
-      t = document.createElement('div');
-      t.id = 'cf-toast';
-      document.body.appendChild(t);
-    }
+    if (!t) { t = document.createElement('div'); t.id = 'cf-toast'; document.body.appendChild(t); }
     t.textContent = msg;
     t.style.opacity = '1';
     clearTimeout(t._tm);
     t._tm = setTimeout(() => { t.style.opacity = '0'; }, 2200);
   }
-
   function showLoader(on) {
     document.getElementById('reader-loader')?.classList.toggle('hidden', !on);
   }
 
-  async function translatePage() {
-    const key = Storage.getSettings().aiKey;
-    if (!key) {
-      showSheet('Перевод', 'Добавь API-ключ в Настройках — тогда здесь появится перевод страницы.');
-      return;
-    }
-    showSheet('Перевод', 'Запрос…');
-    const res = await AI.translateText(
-      'Комикс «' + (state.comic?.title || '') + '», страница ' + (state.pageIndex + 1) + '. Кратко опиши сцену и предложи перевод типичных реплик.',
-      { context: state.comic?.title || '' }
-    );
-    showSheet('Перевод', res.text, true);
+  function bindGestures() {
+    const st = stage();
+    if (!st || st._bound) return;
+    st._bound = true;
+    let touchX = null, touchY = null, t0 = 0, lastTap = 0;
+
+    st.addEventListener('touchstart', (e) => {
+      if (e.touches.length === 1) {
+        touchX = e.touches[0].clientX;
+        touchY = e.touches[0].clientY;
+        t0 = Date.now();
+      }
+    }, { passive: true });
+
+    st.addEventListener('touchend', (e) => {
+      if (touchX == null) return;
+      const t = e.changedTouches[0];
+      const dx = t.clientX - touchX;
+      const dy = t.clientY - touchY;
+      const dt = Date.now() - t0;
+      // long press
+      if (dt > 550 && Math.abs(dx) < 12 && Math.abs(dy) < 12) {
+        showChrome(true);
+        toast('Стр. ' + (state.pageIndex + 1) + ' · двойной тап = зум · свайп = листание');
+        touchX = null;
+        return;
+      }
+      // swipe
+      if (Math.abs(dx) > 55 && Math.abs(dx) > Math.abs(dy)) {
+        if (dx < 0) nextPage(); else prevPage();
+        touchX = null;
+        return;
+      }
+      // double tap zoom
+      const now = Date.now();
+      if (now - lastTap < 280) {
+        state.scale = state.scale > 1 ? 1 : 1.85;
+        if (canvas()) canvas().style.transform = 'scale(' + state.scale + ')';
+        lastTap = 0;
+        touchX = null;
+        return;
+      }
+      lastTap = now;
+      // single tap zones
+      if (Math.abs(dx) < 18 && Math.abs(dy) < 18) {
+        const rect = st.getBoundingClientRect();
+        const x = t.clientX - rect.left;
+        if (x < rect.width * 0.28) prevPage();
+        else if (x > rect.width * 0.72) nextPage();
+        else toggleChrome();
+      }
+      touchX = null;
+    }, { passive: true });
   }
 
+  function addBookmark() {
+    if (!state.comic) return;
+    Storage.addBookmark(state.comic.id, state.pageIndex + 1, '');
+    toast('Закладка: стр. ' + (state.pageIndex + 1));
+  }
+
+  bindGestures();
+
   return {
-    open, close, nextPage, prevPage, goToPage, cycleMode,
-    translatePage, showSheet, applyBrightness, toast,
-    getState: () => state,
+    open, close, nextPage, prevPage, goToPage, toast, applyFilters,
+    addBookmark, getState: () => state, showChrome,
   };
 })();

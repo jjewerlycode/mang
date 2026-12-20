@@ -1,38 +1,29 @@
-/**
- * ComicFlip — IndexedDB for binary pages / PDF blobs
- * Метаданные остаются в localStorage (storage.js)
- */
-
+/** IndexedDB for large comic binaries */
 const CFDB = (() => {
-  const DB_NAME = 'comicflip_v1';
-  const DB_VERSION = 1;
-  let dbPromise = null;
+  const DB_NAME = 'comicflip_db';
+  const DB_VER = 2;
+  let dbp;
 
   function open() {
-    if (dbPromise) return dbPromise;
-    dbPromise = new Promise((resolve, reject) => {
-      const req = indexedDB.open(DB_NAME, DB_VERSION);
+    if (dbp) return dbp;
+    dbp = new Promise((resolve, reject) => {
+      const req = indexedDB.open(DB_NAME, DB_VER);
       req.onupgradeneeded = () => {
         const db = req.result;
-        if (!db.objectStoreNames.contains('files')) {
-          db.createObjectStore('files', { keyPath: 'id' });
-        }
-        if (!db.objectStoreNames.contains('pages')) {
-          // id = comicId + '_' + pageIndex
-          db.createObjectStore('pages', { keyPath: 'id' });
-        }
+        if (!db.objectStoreNames.contains('files')) db.createObjectStore('files', { keyPath: 'id' });
+        if (!db.objectStoreNames.contains('pages')) db.createObjectStore('pages', { keyPath: 'key' });
       };
       req.onsuccess = () => resolve(req.result);
       req.onerror = () => reject(req.error);
     });
-    return dbPromise;
+    return dbp;
   }
 
-  async function putFile(id, blob, meta = {}) {
+  async function putFile(id, blob, meta) {
     const db = await open();
     return new Promise((resolve, reject) => {
       const tx = db.transaction('files', 'readwrite');
-      tx.objectStore('files').put({ id, blob, meta, updatedAt: Date.now() });
+      tx.objectStore('files').put({ id, blob, meta: meta || {}, at: Date.now() });
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
     });
@@ -48,59 +39,57 @@ const CFDB = (() => {
     });
   }
 
-  async function deleteFile(id) {
+  async function putPage(comicId, index, blob) {
     const db = await open();
-    return new Promise((resolve, reject) => {
-      const tx = db.transaction('files', 'readwrite');
-      tx.objectStore('files').delete(id);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
-    });
-  }
-
-  async function putPage(comicId, pageIndex, blob) {
-    const db = await open();
-    const id = `${comicId}_${pageIndex}`;
+    const key = comicId + '#' + index;
     return new Promise((resolve, reject) => {
       const tx = db.transaction('pages', 'readwrite');
-      tx.objectStore('pages').put({ id, comicId, pageIndex, blob, updatedAt: Date.now() });
+      tx.objectStore('pages').put({ key, comicId, index, blob, at: Date.now() });
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
     });
   }
 
-  async function getPage(comicId, pageIndex) {
+  async function getPage(comicId, index) {
     const db = await open();
-    const id = `${comicId}_${pageIndex}`;
+    const key = comicId + '#' + index;
     return new Promise((resolve, reject) => {
       const tx = db.transaction('pages', 'readonly');
-      const req = tx.objectStore('pages').get(id);
+      const req = tx.objectStore('pages').get(key);
       req.onsuccess = () => resolve(req.result || null);
       req.onerror = () => reject(req.error);
     });
   }
 
-  async function deleteComicFiles(comicId) {
+  async function deleteComicData(comicId) {
     const db = await open();
-    // files
     await new Promise((resolve, reject) => {
       const tx = db.transaction('files', 'readwrite');
       tx.objectStore('files').delete(comicId);
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
     });
-    // pages — scan
-    return new Promise((resolve, reject) => {
+    await new Promise((resolve, reject) => {
       const tx = db.transaction('pages', 'readwrite');
       const store = tx.objectStore('pages');
       const req = store.openCursor();
-      req.onsuccess = (e) => {
-        const cursor = e.target.result;
-        if (cursor) {
-          if (cursor.value.comicId === comicId) cursor.delete();
-          cursor.continue();
-        }
+      req.onsuccess = () => {
+        const cur = req.result;
+        if (!cur) return;
+        if (String(cur.key).startsWith(comicId + '#')) cur.delete();
+        cur.continue();
       };
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  }
+
+  async function clearAll() {
+    const db = await open();
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(['files', 'pages'], 'readwrite');
+      tx.objectStore('files').clear();
+      tx.objectStore('pages').clear();
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
     });
@@ -113,14 +102,5 @@ const CFDB = (() => {
     return { usage: 0, quota: 0 };
   }
 
-  return {
-    open,
-    putFile,
-    getFile,
-    deleteFile,
-    putPage,
-    getPage,
-    deleteComicFiles,
-    estimateUsage,
-  };
+  return { putFile, getFile, putPage, getPage, deleteComicData, clearAll, estimateUsage };
 })();
